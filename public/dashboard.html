@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Access Control - Pro Admin</title>
+    <link href="https://cdn.jsdelivr.net/npm/daisyui@4.4.19/dist/full.min.css" rel="stylesheet" type="text/css" />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="/socket.io/socket.io.js"></script>
+</head>
+<body class="bg-base-300 min-h-screen font-sans">
+
+    <div class="container mx-auto p-4 lg:p-10">
+        <div class="flex flex-col md:flex-row justify-between items-center mb-10 gap-4">
+            <div>
+                <h1 class="text-4xl font-extrabold text-white flex items-center gap-3">
+                    <i data-lucide="shield-check" class="text-primary w-10 h-10"></i>
+                    SMART ACCESS
+                </h1>
+                <p class="text-gray-400">Hệ thống quản lý ra vào bảo mật cao</p>
+            </div>
+            <div class="flex gap-4">
+                <div class="badge badge-outline badge-success p-4 gap-2">
+                    <span class="relative flex h-3 w-3">
+                        <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75"></span>
+                        <span class="relative inline-flex rounded-full h-3 w-3 bg-green-500"></span>
+                    </span>
+                    Cloud Connected
+                </div>
+                <button onclick="logout()" class="btn btn-ghost btn-sm text-error">Đăng xuất</button>
+            </div>
+        </div>
+
+        <div id="lockout-alert" class="alert alert-error shadow-lg mb-8 hidden animate-bounce">
+            <i data-lucide="alert-octagon"></i>
+            <div>
+                <h3 class="font-bold">CẢNH BÁO: HỆ THỐNG ĐÃ KHÓA!</h3>
+                <div class="text-xs">Phát hiện hành vi dò mã (Brute Force). Vui lòng kiểm tra lại.</div>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            
+            <div class="lg:col-span-2 space-y-8">
+                <div class="card bg-base-100 shadow-2xl border border-white/5">
+                    <div class="card-body items-center text-center py-12">
+                        <div id="status-icon-box" class="p-6 rounded-full bg-error/10 mb-4 transition-all duration-500">
+                            <i id="status-icon" data-lucide="lock" class="w-20 h-20 text-error"></i>
+                        </div>
+                        <h2 id="status-text" class="card-title text-4xl font-black text-error">LOCKED</h2>
+                        <p class="text-gray-500 uppercase tracking-widest text-sm">Trạng thái khóa hiện tại</p>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-4">
+                    <button id="openBtn" onclick="sendCommand('open')" class="btn btn-primary h-24 text-xl shadow-lg">
+                        <i data-lucide="unlock"></i> MỞ TỪ XA
+                    </button>
+                    <button id="lockBtn" onclick="sendCommand('lock')" class="btn btn-error h-24 text-xl shadow-lg">
+                        <i data-lucide="lock"></i> KHÓA CỨNG
+                    </button>
+                </div>
+            </div>
+
+            <div class="lg:col-span-1">
+                <div class="card bg-base-100 shadow-2xl h-full border border-white/5">
+                    <div class="card-body p-0">
+                        <div class="p-6 border-bottom border-base-200">
+                            <h3 class="card-title text-xl flex items-center gap-2">
+                                <i data-lucide="history"></i> Nhật ký ra vào
+                            </h3>
+                        </div>
+                        <div class="overflow-y-auto max-h-[500px]">
+                            <table class="table table-pin-rows">
+                                <tbody id="logs-body">
+                                    </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <script>
+        // Khởi tạo icon Lucide
+        lucide.createIcons();
+
+        const socket = io();
+        const token = localStorage.getItem('lock_token');
+
+        // Kiểm tra quyền truy cập (JWT)
+        if (!token) window.location.href = '/';
+
+        // 1. Cập nhật trạng thái Real-time qua Socket.io
+        socket.on("update_status", (data) => {
+            updateUI(data);    
+            addLogRow(data);   
+        });
+
+        // ====== UI state cache ======
+        let lastLockState = "LOCK";   // "OPEN" or "LOCK"
+        let lockoutActive = false;
+
+        // ====== Apply lock/unlock visuals ======
+        function applyLockState(state) {
+            const statusText = document.getElementById('status-text');
+            const statusIcon = document.getElementById('status-icon');
+            const statusBox  = document.getElementById('status-icon-box');
+
+            if (state === "OPEN") {
+                statusText.innerText = "UNLOCKED";
+                statusText.className = "card-title text-4xl font-black text-success";
+                statusIcon.setAttribute('data-lucide', 'unlock');
+                statusIcon.className = "w-20 h-20 text-success";
+                statusBox.className  = "p-6 rounded-full bg-success/10 mb-4";
+            } else { // "LOCK"
+                statusText.innerText = "LOCKED";
+                statusText.className = "card-title text-4xl font-black text-error";
+                statusIcon.setAttribute('data-lucide', 'lock');
+                statusIcon.className = "w-20 h-20 text-error";
+                statusBox.className  = "p-6 rounded-full bg-error/10 mb-4";
+            }
+
+            // re-render icon
+            if (window.lucide && lucide.createIcons) lucide.createIcons();
+        }
+
+        // ====== Main UI updater ======
+        function updateUI(data) {
+        const alertDiv = document.getElementById('lockout-alert');
+
+        // 1) Update lock state ONLY on OPEN/LOCK actions
+        if (data && data.action === "OPEN") {
+            lastLockState = "OPEN";
+            applyLockState("OPEN");
+        } else if (data && data.action === "LOCK") {
+            lastLockState = "LOCK";
+            applyLockState("LOCK");
+        } else {
+            // HEARTBEAT / FAIL / HOLD_ON / LOCKOUT_END ... -> keep previous visual state
+            applyLockState(lastLockState);
+        }
+
+        // 2) Lockout alert logic (based on action or boolean flag)
+        if (data) {
+            if (data.action === "LOCKOUT" || data.isLockout === true) lockoutActive = true;
+            if (data.action === "LOCKOUT_END") lockoutActive = false;
+        }
+
+        if (alertDiv) {
+            alertDiv.classList.toggle('hidden', !lockoutActive);
+        }
+        }
+
+        // 2. Gửi lệnh điều khiển (Có kèm JWT Token)
+        async function sendCommand(action) {
+            try {
+                const endpoint = action === 'open' ? '/api/open' : '/api/lock';
+                const response = await fetch(endpoint, {
+                    method: 'POST',
+                    headers: { 
+                        'Authorization': 'Bearer ' + token,
+                        'Content-Type': 'application/json'
+                    }
+                });
+
+                if (!response.ok) throw new Error("Unauthorized");
+                console.log("Lệnh đã gửi: " + action);
+            } catch (err) {
+                alert("Hết hạn phiên đăng nhập!");
+                logout();
+            }
+        }
+
+        // 3. Hiển thị Log
+        function addLogRow(l) {
+            const body = document.getElementById('logs-body');
+            const time = l.server_time || new Date().toLocaleString('vi-VN');
+            const newRow = `
+                <tr class="hover">
+                    <td>
+                        <div class="font-bold text-xs opacity-50">${time}</div>
+                        <div class="badge badge-sm ${l.action === 'OPEN' ? 'badge-success' : 'badge-ghost'}">${l.action}</div>
+                    </td>
+                    <td class="text-right">
+                        <div class="text-sm">${l.user || 'Unknown'}</div>
+                        <div class="text-[10px] opacity-40">${l.method || 'Remote'}</div>
+                    </td>
+                </tr>
+            `;
+            body.insertAdjacentHTML('afterbegin', newRow);
+        }
+
+        async function initialLoad() 
+        {
+            const res = await fetch('/api/logs', {
+                headers: { 'Authorization': 'Bearer ' + token }
+            });
+            const logs = await res.json();
+
+            // Render log
+            logs.slice(-10).forEach(addLogRow);
+
+            // ✅ Set trạng thái theo log gần nhất có OPEN/LOCK
+            for (let i = logs.length - 1; i >= 0; i--) 
+            {
+                const a = logs[i].action;
+                if (a === "OPEN" || a === "LOCK") {
+                    updateUI(logs[i]);
+                    break;
+                }
+                if (a === "LOCKOUT") {  // nếu muốn ưu tiên hiện cảnh báo
+                    updateUI(logs[i]);
+                    // không break cũng được; tuỳ bạn muốn giữ LOCKOUT hiển thị
+                    break;
+                }
+            }
+        }
+
+        function logout() {
+            localStorage.removeItem('lock_token');
+            window.location.href = '/';
+        }
+
+        initialLoad();
+    </script>
+</body>
+</html>
