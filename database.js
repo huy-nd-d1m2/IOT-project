@@ -7,7 +7,7 @@ const crypto = require('crypto');
 // Key phải đủ 32 ký tự cho AES-256
 const SECRET_KEY = crypto.scryptSync('MatKhauCucManhCuaBan', 'salt', 32);
 const ALGORITHM = 'aes-256-cbc';
-const DB_PATH = path.join(__dirname, 'database.enc'); // Đổi đuôi file thành .enc cho "ngầu"
+const DB_PATH = path.join(__dirname, 'database.enc'); 
 
 // --- HÀM MÃ HÓA (Helper) ---
 function encrypt(text) {
